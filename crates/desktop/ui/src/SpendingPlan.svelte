@@ -160,6 +160,7 @@
     paid: { icon: '✓', text: 'Paid' },
     upcoming: { icon: '◷', text: 'Upcoming' },
     past_due: { icon: '!', text: 'Past due' },
+    excluded: { icon: '⊘', text: 'Excluded' },
   }
 
   const kindLabel: Record<SeriesKind, string> = { bill: 'Bill', income: 'Income' }

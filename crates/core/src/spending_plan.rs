@@ -8,9 +8,10 @@
 //!   same merchant key and a sign that fits its kind: a bill matches
 //!   outflows (< 0), income inflows (> 0), so a refund from a bill payee —
 //!   or a $0 line — is ordinary category activity. In month M a series
-//!   counts at the magnitude of its matches' sum if any posted, else at its
-//!   expected amount.
-//! - **Status**: Paid if matched. Unmatched: Past due in a month before
+//!   counts at the magnitude of its matches' sum if any posted, at zero if
+//!   all that posted are excluded, else at its expected amount.
+//! - **Status**: Paid if matched, Excluded if only by excluded transactions.
+//!   Unmatched: Past due in a month before
 //!   today's (never paid); in today's month, Past due once the due day is
 //!   before today, else Upcoming; Upcoming in a later month. A due day past
 //!   the month's end needs no clamping to the last day: it's past every
@@ -115,6 +116,8 @@ pub enum PaymentStatus {
     Paid,
     Upcoming,
     PastDue,
+    /// Its payments this month are all excluded.
+    Excluded,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -167,27 +170,32 @@ pub fn compute_month_plan(
         .collect();
     let is_series_match = |t: &CategorizedTransaction| plan.series.iter().any(|s| matches(s, t));
 
-    let series: Vec<SeriesStatus> = plan
-        .series
-        .iter()
-        .map(|s| {
-            let paid: Vec<f64> = in_month
-                .iter()
-                .filter(|t| matches(s, t))
-                .map(|t| t.transaction.amount)
-                .collect();
-            let (amount, status) = if paid.is_empty() {
-                (s.expected_amount, unpaid_status(s.due_day, month, today))
-            } else {
-                (total(paid).abs(), PaymentStatus::Paid)
-            };
-            SeriesStatus {
-                series: s.clone(),
-                amount,
-                status,
-            }
-        })
-        .collect();
+    let series: Vec<SeriesStatus> =
+        plan.series
+            .iter()
+            .map(|s| {
+                let paid: Vec<f64> = in_month
+                    .iter()
+                    .filter(|t| matches(s, t))
+                    .map(|t| t.transaction.amount)
+                    .collect();
+                let (amount, status) = if !paid.is_empty() {
+                    (total(paid).abs(), PaymentStatus::Paid)
+                // Unfiltered: a match here that isn't in `paid` was excluded.
+                } else if transactions.iter().any(|t| {
+                    month.contains(t.transaction.posted) && !t.is_transfer() && matches(s, t)
+                }) {
+                    (0.0, PaymentStatus::Excluded)
+                } else {
+                    (s.expected_amount, unpaid_status(s.due_day, month, today))
+                };
+                SeriesStatus {
+                    series: s.clone(),
+                    amount,
+                    status,
+                }
+            })
+            .collect();
 
     let mut spent: BTreeMap<&str, f64> = plan
         .targets
@@ -546,14 +554,93 @@ mod tests {
         assert_eq!(plan.income, 0.0);
     }
 
-    #[test]
-    fn should_not_mark_a_bill_paid_by_an_excluded_payment() {
+    fn with_excluded_payment() -> MonthPlan {
         let payment = tx("NETFLIX", "Bills", oct(12), -15.0);
         let config = excluding(with_series(vec![bill("NETFLIX", 15.0, 12)]), &payment);
+        plan_for(&[payment], &config)
+    }
 
-        let plan = plan_for(&[payment], &config);
+    #[test]
+    fn should_mark_a_bill_excluded_when_its_only_payment_is_excluded() {
+        let plan = with_excluded_payment();
 
-        assert_eq!(plan.series[0].status, PaymentStatus::PastDue);
+        assert_eq!(plan.series[0].status, PaymentStatus::Excluded);
+    }
+
+    #[test]
+    fn should_count_nothing_for_a_bill_whose_only_payment_is_excluded() {
+        let plan = with_excluded_payment();
+
+        assert_eq!(plan.bills, 0.0);
+    }
+
+    #[test]
+    fn should_give_back_an_excluded_bill_payment_in_left() {
+        let plan = with_excluded_payment();
+
+        assert_eq!(plan.left, 0.0);
+    }
+
+    #[test]
+    fn should_count_nothing_for_income_whose_only_deposit_is_excluded() {
+        let pay = tx("ACME", INCOME, oct(5), 3000.0);
+        let config = excluding(
+            with_series(vec![RecurringSeries {
+                kind: SeriesKind::Income,
+                ..bill("ACME", 3000.0, 5)
+            }]),
+            &pay,
+        );
+
+        let plan = plan_for(&[pay], &config);
+
+        assert_eq!(plan.income, 0.0);
+    }
+
+    #[test]
+    fn should_keep_a_bill_paid_when_only_one_of_its_payments_is_excluded() {
+        let extra = tx("NETFLIX", "Bills", oct(3), -40.0);
+        let transactions = [extra.clone(), tx("NETFLIX", "Bills", oct(12), -15.0)];
+        let config = excluding(with_series(vec![bill("NETFLIX", 15.0, 12)]), &extra);
+
+        let plan = plan_for(&transactions, &config);
+
+        assert_eq!(plan.series[0].status, PaymentStatus::Paid);
+    }
+
+    #[test]
+    fn should_still_expect_a_bill_when_another_merchants_payment_is_excluded() {
+        let other = tx("SAFEWAY", GROCERIES, oct(3), -80.0);
+        let config = excluding(with_series(vec![bill("NETFLIX", 15.0, 12)]), &other);
+
+        let plan = plan_for(&[other], &config);
+
+        assert_eq!(plan.bills, 15.0);
+    }
+
+    #[test]
+    fn should_still_expect_a_bill_when_another_months_payment_is_excluded() {
+        let september = tx(
+            "NETFLIX",
+            "Bills",
+            oct(12).replace_month(time::Month::September).unwrap(),
+            -15.0,
+        );
+        let config = excluding(with_series(vec![bill("NETFLIX", 15.0, 12)]), &september);
+
+        let plan = plan_for(&[september], &config);
+
+        assert_eq!(plan.bills, 15.0);
+    }
+
+    #[test]
+    fn should_still_expect_a_bill_when_an_excluded_match_is_a_transfer() {
+        let transfer = tx("NETFLIX", TRANSFER, oct(12), -15.0);
+        let config = excluding(with_series(vec![bill("NETFLIX", 15.0, 12)]), &transfer);
+
+        let plan = plan_for(&[transfer], &config);
+
+        assert_eq!(plan.bills, 15.0);
     }
 
     #[test]

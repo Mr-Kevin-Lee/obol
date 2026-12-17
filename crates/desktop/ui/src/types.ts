@@ -195,7 +195,7 @@ export interface ImportResult {
 
 export type SeriesKind = 'bill' | 'income'
 
-export type PaymentStatus = 'paid' | 'upcoming' | 'past_due'
+export type PaymentStatus = 'paid' | 'upcoming' | 'past_due' | 'excluded'
 
 export interface SeriesRow {
   merchant_key: string

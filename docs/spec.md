@@ -1394,8 +1394,10 @@ exactly — the screenshots that prompted D44 reconcile to the cent.
     refund from a bill's payee is therefore ordinary category activity,
     not a payment of the bill.
   - In month M a series counts at its **actual** total if a matching
-    transaction posted in M, otherwise at its **expected** amount.
-  - Status: **Paid** if matched. Unmatched, it's **Past due** in any month
+    transaction posted in M, at **zero** if every one that posted is
+    excluded, otherwise at its **expected** amount.
+  - Status: **Paid** if matched, **Excluded** if matched only by excluded
+    transactions. Unmatched, it's **Past due** in any month
     before today's, and in today's month once the due day has passed;
     otherwise **Upcoming**. A due day beyond a short month's end (the 31st
     in a 30-day month) needs no special case: it can't have passed while
