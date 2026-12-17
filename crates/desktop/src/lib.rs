@@ -169,14 +169,12 @@ async fn set_account_label(
 async fn set_transaction_excluded(
     lock: tauri::State<'_, WriteLock>,
     month: String,
-    source_id: String,
-    id: String,
+    transactions: Vec<TransactionRef>,
     excluded: bool,
 ) -> Result<TransactionsView, String> {
     let (layout, month) = (storage_layout()?, parse_month(&month)?);
-    let transaction = TransactionRef { source_id, id };
     locked(&lock, || {
-        budget::set_excluded(&layout, transaction, excluded)
+        budget::set_excluded(&layout, transactions, excluded)
     })?;
     budget::transactions_view(&layout, month)
 }

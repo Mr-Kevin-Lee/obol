@@ -47,6 +47,9 @@
     categoryFilter = categoryFilter === category ? null : category
   }
 
+  // Keys of the checked rows.
+  let selected = $state<string[]>([])
+
   // Responses for a month you've already navigated away from are dropped.
   let latest = 0
 
@@ -56,6 +59,7 @@
 
   async function load(m: string) {
     const request = ++latest
+    selected = []
     view = null
     error = null
     loading = true
@@ -124,23 +128,24 @@
     }
   }
 
-  // Just this one transaction, unlike a category or a bill.
-  async function toggleExcluded(row: TransactionRow) {
+  // These transactions only, unlike a category or a bill.
+  async function setExcluded(targets: TransactionRow[], excluded: boolean, what: string) {
     const request = latest
-    pending = row.merchant_key
+    // A bulk edit isn't one merchant's, so no row shows Saving.
+    pending = targets.length === 1 ? targets[0].merchant_key : ''
     error = null
     try {
       const result = await invoke<TransactionsView>('set_transaction_excluded', {
         month,
-        sourceId: row.source_id,
-        id: row.id,
-        excluded: !row.excluded,
+        transactions: targets.map(({ source_id, id }) => ({ source_id, id })),
+        excluded,
       })
-      if (request === latest) view = result
-    } catch (e) {
       if (request === latest) {
-        error = `Couldn't ${row.excluded ? 'include' : 'exclude'} the ${row.merchant_name} transaction: ${e}`
+        view = result
+        selected = []
       }
+    } catch (e) {
+      if (request === latest) error = `Couldn't ${excluded ? 'exclude' : 'include'} ${what}: ${e}`
     } finally {
       pending = null
     }
@@ -257,6 +262,16 @@
             !t.excluded &&
             !NOT_SPENDING.has(t.category))),
     ),
+  )
+  // Transfers are already out of spending, so they can't be excluded. A
+  // checked row that a filter has since hidden is left alone.
+  const selectable = $derived(rows.filter((t) => t.category !== 'Transfer'))
+  const chosen = $derived(selectable.filter((t) => selected.includes(keyOf(t))))
+  const bulkActions = $derived(
+    [
+      { label: 'Exclude', excluded: true, targets: chosen.filter((t) => !t.excluded) },
+      { label: 'Include', excluded: false, targets: chosen.filter((t) => t.excluded) },
+    ].filter((a) => a.targets.length > 0),
   )
   // The view arrives newest first. Amount sorts on the signed value, so
   // ascending puts the most money out first and income last. Sorting is
@@ -414,6 +429,22 @@
       </p>
     {/if}
 
+    {#if chosen.length > 0}
+      <div class="bulk" role="group" aria-label="Selected transactions">
+        <span role="status">{chosen.length} selected</span>
+        {#each bulkActions as action (action.label)}
+          <button
+            type="button"
+            disabled={pending !== null}
+            onclick={() => setExcluded(action.targets, action.excluded, 'the selected transactions')}
+          >
+            {action.label} {action.targets.length}
+          </button>
+        {/each}
+        <button type="button" class="secondary" onclick={() => (selected = [])}>Clear</button>
+      </div>
+    {/if}
+
     {#if rows.length === 0}
       <p class="none">
         {#if categoryFilter === UNCATEGORIZED && !discretionaryOnly}
@@ -427,6 +458,16 @@
       <table>
         <thead>
           <tr>
+            <th scope="col" class="select">
+              <input
+                type="checkbox"
+                aria-label="Select all shown transactions"
+                disabled={selectable.length === 0}
+                checked={chosen.length > 0 && chosen.length === selectable.length}
+                indeterminate={chosen.length > 0 && chosen.length < selectable.length}
+                onchange={(e) => (selected = e.currentTarget.checked ? selectable.map(keyOf) : [])}
+              />
+            </th>
             <th scope="col" aria-sort={ariaSort('date')}>
               <button type="button" class="sort" onclick={() => sortBy('date')}>
                 Date{#if sort.key === 'date'}<span aria-hidden="true">{sort.ascending ? ' ↑' : ' ↓'}</span>{/if}
@@ -446,6 +487,16 @@
         <tbody>
           {#each sorted as row (`${row.source_id}:${row.id}`)}
             <tr class:excluded={row.excluded}>
+              <td class="select">
+                {#if row.category !== 'Transfer'}
+                  <input
+                    type="checkbox"
+                    aria-label="Select the {row.merchant_name} transaction on {formatDate(row.posted)}"
+                    value={keyOf(row)}
+                    bind:group={selected}
+                  />
+                {/if}
+              </td>
               <td class="date">{formatDate(row.posted)}</td>
               <td class="merchant">
                 {row.merchant_name}
@@ -544,7 +595,7 @@
                           ? 'Left out of spending and the Spending plan; choose to count it again'
                           : 'Leave just this transaction out of spending and the Spending plan'}
                         disabled={pending !== null}
-                        onclick={() => toggleExcluded(row)}
+                        onclick={() => setExcluded([row], !row.excluded, `the ${row.merchant_name} transaction`)}
                       >
                         {row.excluded ? '✓ Excluded' : 'Exclude'}
                       </button>
@@ -800,6 +851,23 @@
 
   tr:last-child td {
     border-bottom: none;
+  }
+
+  .select {
+    width: 1%;
+  }
+
+  .bulk {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+    font-size: 0.8125rem;
+  }
+
+  .bulk button {
+    font-size: 0.8125rem;
+    padding: 0.25rem 0.75rem;
   }
 
   .date {

@@ -456,21 +456,29 @@ fn read_plan(layout: &StorageLayout) -> Result<PlanConfig, String> {
     load_or_init_plan(&layout.plan).map_err(|err| err.to_string())
 }
 
-/// Leaves one transaction out of spending and the plan, or counts it again.
+/// Leaves transactions out of spending and the plan, or counts them again.
+/// One write, so a bad entry changes nothing.
 pub fn set_excluded(
     layout: &StorageLayout,
-    transaction: TransactionRef,
+    transactions: Vec<TransactionRef>,
     excluded: bool,
 ) -> Result<(), String> {
-    let transaction = TransactionRef {
-        source_id: non_empty(&transaction.source_id, "source")?.to_string(),
-        id: non_empty(&transaction.id, "transaction id")?.to_string(),
-    };
+    let transactions = transactions
+        .into_iter()
+        .map(|transaction| {
+            Ok(TransactionRef {
+                source_id: non_empty(&transaction.source_id, "source")?.to_string(),
+                id: non_empty(&transaction.id, "transaction id")?.to_string(),
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     update_plan(layout, |plan| {
-        if excluded {
-            plan.excluded.insert(transaction);
-        } else {
-            plan.excluded.remove(&transaction);
+        for transaction in transactions {
+            if excluded {
+                plan.excluded.insert(transaction);
+            } else {
+                plan.excluded.remove(&transaction);
+            }
         }
     })
 }
@@ -1762,7 +1770,7 @@ mod tests {
                 ),
             ],
         );
-        set_excluded(&layout, transaction_ref("checking", "v"), true).unwrap();
+        set_excluded(&layout, vec![transaction_ref("checking", "v")], true).unwrap();
         layout
     }
 
@@ -1840,7 +1848,7 @@ mod tests {
     fn should_count_a_transaction_again_once_included() {
         let layout = shopping_and_excluded_transfer("excl-undo");
 
-        set_excluded(&layout, transaction_ref("checking", "v"), false).unwrap();
+        set_excluded(&layout, vec![transaction_ref("checking", "v")], false).unwrap();
 
         assert_eq!(
             transactions_view(&layout, october()).unwrap().spent_total,
@@ -1851,9 +1859,9 @@ mod tests {
     #[test]
     fn should_keep_other_exclusions_when_including_one() {
         let layout = shopping_and_excluded_transfer("excl-undo-other");
-        set_excluded(&layout, transaction_ref("card", "a"), true).unwrap();
+        set_excluded(&layout, vec![transaction_ref("card", "a")], true).unwrap();
 
-        set_excluded(&layout, transaction_ref("card", "a"), false).unwrap();
+        set_excluded(&layout, vec![transaction_ref("card", "a")], false).unwrap();
 
         assert_eq!(
             transactions_view(&layout, october()).unwrap().spent_total,
@@ -1861,18 +1869,55 @@ mod tests {
         );
     }
 
+    fn both() -> Vec<TransactionRef> {
+        vec![
+            transaction_ref("card", "a"),
+            transaction_ref("checking", "v"),
+        ]
+    }
+
+    #[test]
+    fn should_exclude_every_transaction_given() {
+        let layout = shopping_and_excluded_transfer("excl-many");
+        set_excluded(&layout, vec![transaction_ref("checking", "v")], false).unwrap();
+
+        set_excluded(&layout, both(), true).unwrap();
+
+        assert_eq!(read_plan(&layout).unwrap().excluded.len(), 2);
+    }
+
+    #[test]
+    fn should_include_every_transaction_given() {
+        let layout = shopping_and_excluded_transfer("excl-many-undo");
+        set_excluded(&layout, vec![transaction_ref("card", "a")], true).unwrap();
+
+        set_excluded(&layout, both(), false).unwrap();
+
+        assert!(read_plan(&layout).unwrap().excluded.is_empty());
+    }
+
+    #[test]
+    fn should_exclude_none_when_any_transaction_given_is_invalid() {
+        let layout = temp_layout("excl-many-invalid");
+        let transactions = vec![transaction_ref("card", "a"), transaction_ref("card", " ")];
+
+        let _ = set_excluded(&layout, transactions, true);
+
+        assert!(read_plan(&layout).unwrap().excluded.is_empty());
+    }
+
     #[test]
     fn should_reject_excluding_a_transaction_without_an_id() {
         let layout = temp_layout("excl-empty-id");
 
-        assert!(set_excluded(&layout, transaction_ref("checking", " "), true).is_err());
+        assert!(set_excluded(&layout, vec![transaction_ref("checking", " ")], true).is_err());
     }
 
     #[test]
     fn should_reject_excluding_a_transaction_without_a_source() {
         let layout = temp_layout("excl-empty-source");
 
-        assert!(set_excluded(&layout, transaction_ref("", "v"), true).is_err());
+        assert!(set_excluded(&layout, vec![transaction_ref("", "v")], true).is_err());
     }
 
     #[test]

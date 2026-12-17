@@ -1416,7 +1416,8 @@ exactly — the screenshots that prompted D44 reconcile to the cent.
 - **Left this month** = Income − Bills − Planned − Other.
 - **Per day** = Left ÷ the days remaining after today; current month only,
   omitted on its last day.
-- **Excluded transactions** — single transactions you leave out by hand,
+- **Excluded transactions** — transactions you leave out by hand, one at a
+  time or several selected together,
   stored in `plan.yaml` by source and provider id, for a one-off that no
   category describes (moving savings to a brokerage, say). An excluded
   transaction counts nowhere: not as income, spending, a series payment, or
